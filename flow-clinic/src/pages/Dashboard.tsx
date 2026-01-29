@@ -1,0 +1,959 @@
+import { Calendar, Users, Clock, TrendingUp, Activity, CheckCircle2, MessageSquare, MessagesSquare, UserCheck } from "lucide-react";
+import KPICard from "@/components/KPICard";
+import { Card } from "@/components/ui/card";
+import { useAppointments, useCreateAppointment } from "@/hooks/useAppointments";
+import { usePatients, useCreatePatient } from "@/hooks/usePatients";
+import { useChatMetrics } from "@/hooks/useChatMetrics";
+import { usePlanFeatures } from "@/hooks/usePlanFeatures";
+import { formatTime, isToday } from "@/lib/dateUtils";
+import { useAuth } from "@/hooks/useAuth";
+import { useState } from "react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { toast } from "sonner";
+import { useForm } from "react-hook-form";
+
+interface AppointmentFormData {
+  start_date: string;
+  start_time: string;
+  end_date: string;
+  end_time: string;
+  patient_id: string;
+  type: string;
+  observations: string;
+}
+
+interface PatientFormData {
+  name: string;
+  email: string;
+  phone: string;
+  status: 'active' | 'inactive';
+  observations: string;
+}
+
+export default function Dashboard() {
+  const { data: allAppointments = [], isLoading: loadingAppointments } = useAppointments();
+  const { data: patients = [], isLoading: loadingPatients } = usePatients();
+  const { data: chatMetrics, isLoading: loadingChats } = useChatMetrics();
+  const { features } = usePlanFeatures();
+  const { profile } = useAuth();
+  const createAppointment = useCreateAppointment();
+  const createPatient = useCreatePatient();
+
+  // Verificar recursos do plano
+  const hasAgendamento = features.agendamento_automatico;
+  const hasBaseConhecimento = features.base_conhecimento;
+
+  // Modals state
+  const [isTodayModalOpen, setIsTodayModalOpen] = useState(false);
+  const [isAppointmentModalOpen, setIsAppointmentModalOpen] = useState(false);
+  const [isPatientModalOpen, setIsPatientModalOpen] = useState(false);
+  const [isReportsModalOpen, setIsReportsModalOpen] = useState(false);
+
+  // Forms
+  const appointmentForm = useForm<AppointmentFormData>({
+    defaultValues: {
+      status: 'pending',
+    },
+  });
+
+  const patientForm = useForm<PatientFormData>({
+    defaultValues: {
+      status: 'active',
+    },
+  });
+
+  // Filtrar compromissos de hoje usando start_datetime
+  const today = new Date();
+  const todayAppointments = allAppointments.filter(apt => {
+    if (apt.start_datetime) {
+      return isToday(apt.start_datetime);
+    }
+    return apt.date === today.toISOString().split('T')[0];
+  });
+
+  // Estatísticas
+  const activePatients = patients.filter(p => p.status === 'active').length;
+  const confirmedToday = todayAppointments.filter(apt => apt.status === 'confirmed').length;
+  const totalVisits = patients.reduce((sum, p) => sum + p.total_visits, 0);
+
+  // Submit handlers
+  const onSubmitAppointment = async (data: AppointmentFormData) => {
+    if (!profile?.organization_id) {
+      toast.error('Erro: organização não identificada');
+      return;
+    }
+
+    try {
+      await createAppointment.mutateAsync({
+        start_date: data.start_date,
+        start_time: data.start_time,
+        end_date: data.end_date,
+        end_time: data.end_time,
+        patient_id: data.patient_id,
+        patient_name: patients.find(p => p.id === data.patient_id)?.name || '',
+        type: data.type,
+        status: 'pending',
+        observations: data.observations,
+        organization_id: profile.organization_id,
+      });
+
+      toast.success('Compromisso criado com sucesso!');
+      setIsAppointmentModalOpen(false);
+      appointmentForm.reset();
+    } catch (error: any) {
+      console.error('Erro ao criar compromisso:', error);
+      toast.error(error.message || 'Erro ao criar compromisso');
+    }
+  };
+
+  const onSubmitPatient = async (data: PatientFormData) => {
+    if (!profile?.organization_id) {
+      toast.error('Erro: organização não identificada');
+      return;
+    }
+
+    try {
+      await createPatient.mutateAsync({
+        name: data.name,
+        email: data.email,
+        phone: data.phone,
+        status: data.status,
+        observations: data.observations || null,
+        organization_id: profile.organization_id,
+        total_visits: 0,
+      });
+
+      toast.success('Paciente cadastrado com sucesso!');
+      setIsPatientModalOpen(false);
+      patientForm.reset();
+    } catch (error: any) {
+      console.error('Erro ao criar paciente:', error);
+      toast.error(error.message || 'Erro ao cadastrar paciente');
+    }
+  };
+
+  const isLoading = loadingAppointments || loadingPatients || loadingChats;
+
+  if (isLoading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-accent mx-auto mb-4"></div>
+          <p className="text-muted-foreground">Carregando dashboard...</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 md:space-y-8 p-4 md:p-6 lg:p-8">
+      {/* Welcome Header */}
+      <div className="animate-fade-in">
+        <h1 className="font-display text-2xl md:text-3xl lg:text-4xl font-bold tracking-tight text-foreground mb-2">
+          Bem-vindo, {profile?.full_name || 'Usuário'}
+        </h1>
+        <p className="text-base md:text-lg text-muted-foreground">
+          {hasAgendamento 
+            ? 'Seu dia está organizado. Aqui está sua visão geral.'
+            : 'Acompanhe suas métricas de atendimento em tempo real.'}
+        </p>
+      </div>
+
+      {/* Agenda de Hoje - Movida para o início */}
+      {hasAgendamento && (
+        <Card className="card-luxury p-4 md:p-6 lg:p-8 animate-fade-in-up border-accent/20 shadow-lg hover:shadow-xl transition-all duration-300">
+          <div className="flex items-center justify-between mb-4 md:mb-6">
+            <div>
+              <h2 className="font-display text-xl md:text-2xl font-semibold text-foreground mb-2 flex items-center gap-2">
+                <Calendar className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+                Agenda de Hoje
+              </h2>
+              <p className="text-sm md:text-base text-muted-foreground">
+                {new Date().toLocaleDateString("pt-BR", {
+                  weekday: "long",
+                  year: "numeric",
+                  month: "long",
+                  day: "numeric",
+                })}
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => window.location.href = '/app/agenda'}
+              className="hidden sm:flex gap-2"
+            >
+              Ver Agenda Completa
+            </Button>
+          </div>
+
+          {todayAppointments.length === 0 ? (
+            <div className="text-center py-12 bg-gradient-to-br from-accent/5 to-transparent rounded-lg border border-dashed border-accent/20">
+              <Calendar className="h-16 w-16 mx-auto mb-4 text-muted-foreground/50" />
+              <p className="text-lg font-medium text-foreground mb-2">Nenhum compromisso hoje</p>
+              <p className="text-sm text-muted-foreground mb-4">Aproveite para descansar ou planejar sua semana</p>
+              <Button
+                variant="outline"
+                onClick={() => setIsAppointmentModalOpen(true)}
+                className="gap-2"
+              >
+                <Calendar className="h-4 w-4" />
+                Agendar Compromisso
+              </Button>
+            </div>
+          ) : (
+            <div className="space-y-3 md:space-y-4">
+              {todayAppointments
+                .sort((a, b) => {
+                  const timeA = a.start_datetime ? new Date(a.start_datetime).getTime() : a.time;
+                  const timeB = b.start_datetime ? new Date(b.start_datetime).getTime() : b.time;
+                  return timeA > timeB ? 1 : -1;
+                })
+                .map((appointment, index) => {
+                  const displayTime = appointment.start_datetime 
+                    ? formatTime(appointment.start_datetime)
+                    : appointment.time;
+                  const [hours, minutes] = displayTime.split(":");
+                  
+                  return (
+                    <div
+                      key={appointment.id}
+                      onClick={() => window.location.href = '/app/agenda'}
+                      className="group flex flex-col sm:flex-row sm:items-center gap-3 md:gap-4 rounded-lg border border-border/50 bg-gradient-to-r from-background to-accent/5 p-4 md:p-5 transition-all duration-300 hover:border-accent/50 hover:shadow-lg hover:scale-[1.02] cursor-pointer"
+                      style={{ animationDelay: `${0.1 * index}s` }}
+                    >
+                      <div className="flex h-16 w-16 md:h-20 md:w-20 shrink-0 flex-col items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 border border-accent/20 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300">
+                        <span className="text-xs font-medium text-accent">{hours}</span>
+                        <span className="text-2xl md:text-3xl font-bold text-accent">{minutes}</span>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-semibold text-foreground truncate text-base md:text-lg mb-1">{appointment.patient_name}</h4>
+                        <p className="text-sm text-muted-foreground">{appointment.type}</p>
+                        {appointment.observations && (
+                          <p className="text-xs text-muted-foreground mt-1 line-clamp-1">{appointment.observations}</p>
+                        )}
+                      </div>
+                      <div
+                        className={`self-start sm:self-center rounded-full px-4 md:px-5 py-2 text-xs font-medium whitespace-nowrap transition-all duration-300 ${
+                          appointment.status === "confirmed"
+                            ? "bg-green-500/10 text-green-600 border border-green-500/20"
+                            : appointment.status === "pending"
+                            ? "bg-accent/10 text-accent border border-accent/20"
+                            : "bg-muted text-muted-foreground border border-border"
+                        }`}
+                      >
+                        {appointment.status === "confirmed" ? "Confirmado" : appointment.status === "pending" ? "Pendente" : "Concluído"}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* KPI Grid - Adaptado ao plano */}
+      <div className="grid gap-4 sm:gap-5 md:gap-6 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
+        {/* Métricas de Atendimento (sempre visível) */}
+        <div 
+          onClick={() => setIsReportsModalOpen(true)}
+          className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+        >
+          <KPICard
+            title="Conversas Hoje"
+            value={chatMetrics?.conversationsToday || 0}
+            change={`${chatMetrics?.messagesToday || 0} mensagens`}
+            changeType="positive"
+            icon={MessageSquare}
+            description="Atendimentos do dia"
+          />
+        </div>
+        <div 
+          onClick={() => setIsReportsModalOpen(true)}
+          className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+        >
+          <KPICard
+            title="Total de Conversas"
+            value={chatMetrics?.totalConversations || 0}
+            change={`${chatMetrics?.conversationsThisMonth || 0} este mês`}
+            changeType="positive"
+            icon={MessagesSquare}
+            description="Conversas únicas"
+          />
+        </div>
+        <div 
+          onClick={() => setIsReportsModalOpen(true)}
+          className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+        >
+          <KPICard
+            title="Mensagens do Mês"
+            value={chatMetrics?.messagesThisMonth || 0}
+            change={`${chatMetrics?.messagesThisWeek || 0} esta semana`}
+            changeType="positive"
+            icon={Activity}
+            description="Volume de mensagens"
+          />
+        </div>
+
+        {/* Métricas de Agenda (só para planos com agendamento) */}
+        {hasAgendamento && (
+          <>
+            <div 
+              onClick={() => setIsTodayModalOpen(true)}
+              className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+            >
+              <KPICard
+                title="Compromissos Hoje"
+                value={todayAppointments.length}
+                change={`${confirmedToday} confirmados`}
+                changeType="positive"
+                icon={Calendar}
+                description="Agenda do dia"
+              />
+            </div>
+            <div 
+              onClick={() => setIsReportsModalOpen(true)}
+              className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+            >
+              <KPICard
+                title="Taxa de Confirmação"
+                value={todayAppointments.length > 0 ? `${Math.round((confirmedToday / todayAppointments.length) * 100)}%` : "0%"}
+                change="Hoje"
+                changeType="positive"
+                icon={CheckCircle2}
+                description="Compromissos confirmados"
+              />
+            </div>
+            <div 
+              onClick={() => window.location.href = '/app/agenda'}
+              className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+            >
+              <KPICard
+                title="Próximos 7 Dias"
+                value={allAppointments.filter(apt => {
+                  const aptDate = apt.start_datetime ? new Date(apt.start_datetime) : new Date(apt.date);
+                  const nextWeek = new Date(today);
+                  nextWeek.setDate(today.getDate() + 7);
+                  return aptDate >= today && aptDate <= nextWeek;
+                }).length}
+                change="Agendados"
+                changeType="neutral"
+                icon={TrendingUp}
+                description="Próxima semana"
+              />
+            </div>
+          </>
+        )}
+
+        {/* Métricas de Pacientes (sempre visível) */}
+        <div 
+          onClick={() => window.location.href = '/app/clientes/crm'}
+          className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+        >
+          <KPICard
+            title="Pacientes Totais"
+            value={patients.length}
+            change={`${activePatients} ativos`}
+            changeType="positive"
+            icon={Users}
+            description="Base de contatos"
+          />
+        </div>
+        <div 
+          onClick={() => setIsReportsModalOpen(true)}
+          className="cursor-pointer transform transition-all duration-300 hover:scale-105 hover:shadow-xl"
+        >
+          <KPICard
+            title="Conversas na Semana"
+            value={chatMetrics?.conversationsThisWeek || 0}
+            change={`${chatMetrics?.messagesThisWeek || 0} mensagens`}
+            changeType="neutral"
+            icon={UserCheck}
+            description="Últimos 7 dias"
+          />
+        </div>
+      </div>
+
+      {/* Área Principal - Adaptada ao plano */}
+      {!hasAgendamento && (
+        /* Resumo de Atendimentos (para planos sem agendamento) */
+        <Card className="card-luxury p-4 md:p-6 lg:p-8 animate-fade-in-up" style={{ animationDelay: "0.2s" }}>
+          <div className="mb-4 md:mb-6">
+            <h2 className="font-display text-xl md:text-2xl font-semibold text-foreground mb-2">
+              Resumo de Atendimentos
+            </h2>
+            <p className="text-sm md:text-base text-muted-foreground">
+              Visão geral das conversas do seu atendimento automatizado
+            </p>
+          </div>
+
+          <div className="grid gap-4 md:gap-6 grid-cols-1 md:grid-cols-3">
+            {/* Hoje */}
+            <div className="rounded-lg border border-border/50 bg-background p-4 md:p-6">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-green-500/10">
+                  <MessageSquare className="h-5 w-5 text-green-500" />
+                </div>
+                <h3 className="font-semibold text-foreground">Hoje</h3>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Conversas</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.conversationsToday || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Mensagens</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.messagesToday || 0}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Esta Semana */}
+            <div className="rounded-lg border border-border/50 bg-background p-4 md:p-6">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-blue-500/10">
+                  <TrendingUp className="h-5 w-5 text-blue-500" />
+                </div>
+                <h3 className="font-semibold text-foreground">Esta Semana</h3>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Conversas</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.conversationsThisWeek || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Mensagens</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.messagesThisWeek || 0}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Este Mês */}
+            <div className="rounded-lg border border-border/50 bg-background p-4 md:p-6">
+              <div className="flex items-center gap-3 mb-4">
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-500/10">
+                  <Activity className="h-5 w-5 text-purple-500" />
+                </div>
+                <h3 className="font-semibold text-foreground">Este Mês</h3>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Conversas</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.conversationsThisMonth || 0}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sm text-muted-foreground">Mensagens</span>
+                  <span className="font-semibold text-foreground">{chatMetrics?.messagesThisMonth || 0}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Totais */}
+          <div className="mt-6 pt-6 border-t border-border/50">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+              <div>
+                <p className="text-sm text-muted-foreground">Total Geral</p>
+                <p className="text-2xl font-bold text-foreground">
+                  {chatMetrics?.totalConversations || 0} conversas
+                </p>
+              </div>
+              <div className="text-right">
+                <p className="text-sm text-muted-foreground">Total de Mensagens</p>
+                <p className="text-2xl font-bold text-accent">
+                  {chatMetrics?.totalMessages || 0}
+                </p>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Quick Actions - Adaptadas ao plano */}
+      <div className="grid gap-4 sm:gap-5 md:gap-6 grid-cols-1 sm:grid-cols-2 md:grid-cols-4 animate-fade-in-up" style={{ animationDelay: "0.3s" }}>
+        {hasAgendamento ? (
+          <>
+            <button 
+              onClick={() => setIsTodayModalOpen(true)}
+              className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+            >
+              <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+                <Clock className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+              </div>
+              <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Hoje</h3>
+              <p className="text-sm text-muted-foreground">Ver compromissos de hoje</p>
+            </button>
+
+            <button 
+              onClick={() => setIsAppointmentModalOpen(true)}
+              className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+            >
+              <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+                <Calendar className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+              </div>
+              <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Novo Compromisso</h3>
+              <p className="text-sm text-muted-foreground">Agende um novo atendimento</p>
+            </button>
+          </>
+        ) : (
+          <>
+            <button 
+              onClick={() => setIsReportsModalOpen(true)}
+              className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+            >
+              <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+                <MessageSquare className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+              </div>
+              <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Atendimentos</h3>
+              <p className="text-sm text-muted-foreground">Ver métricas detalhadas</p>
+            </button>
+
+            <button 
+              onClick={() => window.location.href = '/app/agent-ia'}
+              className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+            >
+              <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+                <Activity className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+              </div>
+              <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Configurar Assistente Virtual</h3>
+              <p className="text-sm text-muted-foreground">Ajuste seu atendimento IA</p>
+            </button>
+          </>
+        )}
+
+        <button 
+          onClick={() => setIsPatientModalOpen(true)}
+          className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+        >
+          <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+            <Users className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+          </div>
+          <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Adicionar Contato</h3>
+          <p className="text-sm text-muted-foreground">Cadastre um novo contato</p>
+        </button>
+
+        <button 
+          onClick={() => setIsReportsModalOpen(true)}
+          className="card-luxury group p-5 md:p-6 text-left transition-all duration-300 hover:shadow-xl hover:scale-105 hover:border-accent/50 bg-gradient-to-br from-background to-accent/5"
+        >
+          <div className="mb-3 md:mb-4 flex h-11 w-11 md:h-12 md:w-12 items-center justify-center rounded-lg bg-gradient-to-br from-accent/20 to-accent/10 group-hover:from-accent/30 group-hover:to-accent/20 transition-all duration-300 shadow-md">
+            <TrendingUp className="h-5 w-5 md:h-6 md:w-6 text-accent" />
+          </div>
+          <h3 className="mb-1.5 md:mb-2 font-semibold text-foreground group-hover:text-accent transition-colors">Ver Relatórios</h3>
+          <p className="text-sm text-muted-foreground">Analise suas métricas</p>
+        </button>
+      </div>
+
+      {/* Modal: Compromissos de Hoje */}
+      <Dialog open={isTodayModalOpen} onOpenChange={setIsTodayModalOpen}>
+        <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Compromissos de Hoje</DialogTitle>
+            <DialogDescription>
+              {new Date().toLocaleDateString("pt-BR", {
+                weekday: "long",
+                year: "numeric",
+                month: "long",
+                day: "numeric",
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            {todayAppointments.length === 0 ? (
+              <div className="text-center py-8">
+                <Calendar className="h-12 w-12 mx-auto mb-3 text-muted-foreground/50" />
+                <p className="text-sm text-muted-foreground">Nenhum compromisso para hoje</p>
+              </div>
+            ) : (
+              todayAppointments
+                .sort((a, b) => {
+                  const timeA = a.start_datetime ? new Date(a.start_datetime).getTime() : a.time;
+                  const timeB = b.start_datetime ? new Date(b.start_datetime).getTime() : b.time;
+                  return timeA > timeB ? 1 : -1;
+                })
+                .map((appointment) => {
+                  const displayTime = appointment.start_datetime 
+                    ? formatTime(appointment.start_datetime)
+                    : appointment.time;
+                  
+                  return (
+                    <div
+                      key={appointment.id}
+                      className="flex items-center gap-4 rounded-lg border border-border/50 bg-background p-4"
+                    >
+                      <div className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-lg bg-accent/10">
+                        <span className="text-xl font-bold text-accent">{displayTime}</span>
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <h4 className="font-semibold text-foreground truncate">{appointment.patient_name}</h4>
+                        <p className="text-sm text-muted-foreground">{appointment.type}</p>
+                      </div>
+                      <div
+                        className={`rounded-full px-3 py-1 text-xs font-medium ${
+                          appointment.status === "confirmed"
+                            ? "bg-success/10 text-success"
+                            : appointment.status === "pending"
+                            ? "bg-accent/10 text-accent"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {appointment.status === "confirmed" ? "Confirmado" : appointment.status === "pending" ? "Pendente" : "Concluído"}
+                      </div>
+                    </div>
+                  );
+                })
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Novo Compromisso */}
+      <Dialog open={isAppointmentModalOpen} onOpenChange={setIsAppointmentModalOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Novo Compromisso</DialogTitle>
+            <DialogDescription>
+              Agende um novo atendimento para um paciente.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={appointmentForm.handleSubmit(onSubmitAppointment)} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="patient_id">Paciente *</Label>
+              <Select
+                value={appointmentForm.watch('patient_id')}
+                onValueChange={(value) => appointmentForm.setValue('patient_id', value)}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione um paciente" />
+                </SelectTrigger>
+                <SelectContent>
+                  {patients.map((patient) => (
+                    <SelectItem key={patient.id} value={patient.id}>
+                      {patient.name || 'Sem nome'}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {appointmentForm.formState.errors.patient_id && (
+                <p className="text-xs text-red-500">{appointmentForm.formState.errors.patient_id.message}</p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="start_date">Data Início *</Label>
+                <Input
+                  id="start_date"
+                  type="date"
+                  {...appointmentForm.register("start_date", { required: "Data é obrigatória" })}
+                />
+                {appointmentForm.formState.errors.start_date && (
+                  <p className="text-xs text-red-500">{appointmentForm.formState.errors.start_date.message}</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="start_time">Hora Início *</Label>
+                <Input
+                  id="start_time"
+                  type="time"
+                  {...appointmentForm.register("start_time", { required: "Hora é obrigatória" })}
+                />
+                {appointmentForm.formState.errors.start_time && (
+                  <p className="text-xs text-red-500">{appointmentForm.formState.errors.start_time.message}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="end_date">Data Fim *</Label>
+                <Input
+                  id="end_date"
+                  type="date"
+                  {...appointmentForm.register("end_date", { required: "Data é obrigatória" })}
+                />
+                {appointmentForm.formState.errors.end_date && (
+                  <p className="text-xs text-red-500">{appointmentForm.formState.errors.end_date.message}</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="end_time">Hora Fim *</Label>
+                <Input
+                  id="end_time"
+                  type="time"
+                  {...appointmentForm.register("end_time", { required: "Hora é obrigatória" })}
+                />
+                {appointmentForm.formState.errors.end_time && (
+                  <p className="text-xs text-red-500">{appointmentForm.formState.errors.end_time.message}</p>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="type">Tipo de Atendimento *</Label>
+              <Input
+                id="type"
+                placeholder="Ex: Consulta, Retorno, Exame"
+                {...appointmentForm.register("type", { required: "Tipo é obrigatório" })}
+              />
+              {appointmentForm.formState.errors.type && (
+                <p className="text-xs text-red-500">{appointmentForm.formState.errors.type.message}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="observations">Observações</Label>
+              <Textarea
+                id="observations"
+                placeholder="Observações adicionais"
+                {...appointmentForm.register("observations")}
+                rows={3}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsAppointmentModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={createAppointment.isPending}>
+                {createAppointment.isPending ? 'Criando...' : 'Criar Compromisso'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Adicionar Paciente */}
+      <Dialog open={isPatientModalOpen} onOpenChange={setIsPatientModalOpen}>
+        <DialogContent className="sm:max-w-[500px]">
+          <DialogHeader>
+            <DialogTitle>Novo Contato</DialogTitle>
+            <DialogDescription>
+              Adicione um novo contato ao seu sistema.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={patientForm.handleSubmit(onSubmitPatient)} className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="name">Nome Completo *</Label>
+              <Input
+                id="name"
+                placeholder="Ex: João da Silva"
+                {...patientForm.register("name", { required: "Nome é obrigatório" })}
+              />
+              {patientForm.formState.errors.name && (
+                <p className="text-xs text-red-500">{patientForm.formState.errors.name.message}</p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="email">E-mail</Label>
+              <Input
+                id="email"
+                type="email"
+                placeholder="exemplo@email.com"
+                {...patientForm.register("email")}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="phone">Telefone</Label>
+              <Input
+                id="phone"
+                type="tel"
+                placeholder="(00) 00000-0000"
+                {...patientForm.register("phone")}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="status">Status *</Label>
+              <Select
+                value={patientForm.watch('status')}
+                onValueChange={(value: 'active' | 'inactive') => patientForm.setValue('status', value)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="active">Ativo</SelectItem>
+                  <SelectItem value="inactive">Inativo</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="observations">Observações</Label>
+              <Textarea
+                id="observations"
+                placeholder="Anotações sobre o contato..."
+                {...patientForm.register("observations")}
+                rows={3}
+                className="resize-none"
+              />
+            </div>
+
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setIsPatientModalOpen(false)}
+              >
+                Cancelar
+              </Button>
+              <Button type="submit" disabled={createPatient.isPending}>
+                {createPatient.isPending ? 'Criando...' : 'Adicionar Contato'}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal: Ver Relatórios */}
+      <Dialog open={isReportsModalOpen} onOpenChange={setIsReportsModalOpen}>
+        <DialogContent className="sm:max-w-[700px]">
+          <DialogHeader>
+            <DialogTitle>Relatórios e Estatísticas</DialogTitle>
+            <DialogDescription>
+              Visão geral do seu {hasAgendamento ? 'consultório' : 'atendimento'}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            {/* Métricas de Atendimento */}
+            <div>
+              <h3 className="text-sm font-semibold text-foreground mb-3">Métricas de Atendimento</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <MessageSquare className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Hoje</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{chatMetrics?.conversationsToday || 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {chatMetrics?.messagesToday || 0} mensagens
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <TrendingUp className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Semana</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{chatMetrics?.conversationsThisWeek || 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {chatMetrics?.messagesThisWeek || 0} mensagens
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Activity className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Mês</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{chatMetrics?.conversationsThisMonth || 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {chatMetrics?.messagesThisMonth || 0} mensagens
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <MessagesSquare className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Total</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{chatMetrics?.totalConversations || 0}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {chatMetrics?.totalMessages || 0} mensagens
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Métricas de Pacientes */}
+            <div>
+              <h3 className="text-sm font-semibold text-foreground mb-3">Base de Contatos</h3>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Users className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Total de Contatos</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{patients.length}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {activePatients} ativos
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-border/50 bg-background p-4">
+                  <div className="flex items-center gap-2 mb-2">
+                    <Clock className="h-4 w-4 text-accent" />
+                    <h4 className="font-semibold text-sm">Total de Visitas</h4>
+                  </div>
+                  <p className="text-2xl font-bold text-foreground">{totalVisits}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Histórico completo
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Métricas de Agenda (se disponível) */}
+            {hasAgendamento && (
+              <div>
+                <h3 className="text-sm font-semibold text-foreground mb-3">Agenda</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="rounded-lg border border-border/50 bg-background p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <Calendar className="h-4 w-4 text-accent" />
+                      <h4 className="font-semibold text-sm">Compromissos Hoje</h4>
+                    </div>
+                    <p className="text-2xl font-bold text-foreground">{todayAppointments.length}</p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {confirmedToday} confirmados
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-border/50 bg-background p-4">
+                    <div className="flex items-center gap-2 mb-2">
+                      <CheckCircle2 className="h-4 w-4 text-accent" />
+                      <h4 className="font-semibold text-sm">Taxa de Confirmação</h4>
+                    </div>
+                    <p className="text-2xl font-bold text-foreground">
+                      {todayAppointments.length > 0 ? `${Math.round((confirmedToday / todayAppointments.length) * 100)}%` : "0%"}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Hoje
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
